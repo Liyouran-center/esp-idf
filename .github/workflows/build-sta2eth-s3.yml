@@ -26,6 +26,7 @@ jobs:
       - name: Fetch submodules needed by sta2eth
         shell: bash
         run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git submodule update --init --depth 1 \
             components/heap/tlsf \
             components/lwip/lwip \
