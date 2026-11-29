@@ -1,116 +1,70 @@
-# Espressif IoT Development Framework
+# ESP32-S3 WiFi → USB 有线网卡
 
-* [中文版](./README_CN.md)
+把 ESP32-S3 连接的 WiFi 转换为 USB 有线网卡（CDC-NCM）。接上 USB 后，Windows 电脑会识别出一块网卡，电脑通过它访问 WiFi 网络，无需网线。
 
-ESP-IDF is the development framework for Espressif SoCs supported on Windows, Linux and macOS.
+基于 ESP-IDF 6.3.0，核心代码位于 [`examples/network/sta2eth`](examples/network/sta2eth)。
 
-# ESP-IDF Release Support Schedule
+## 工作原理
 
-![Support Schedule](https://dl.espressif.com/dl/esp-idf/support-periods.svg?v=1)
+```
+WiFi 路由器 ──(WiFi STA)── ESP32-S3 ──(USB NCM 虚拟网卡)── Windows 电脑
+```
 
-- Please read [the support policy](SUPPORT_POLICY.md) and [the documentation](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/versions.html) for more information about ESP-IDF versions.
-- Please see the [End-of-Life Advisories](https://documentation.espressif.com/en/documentList?qr=End-of-Life&eol=true) for information about ESP-IDF releases with discontinued support.
+- ESP32-S3 以 STA 模式连接路由器的 WiFi；
+- 通过 USB-OTG 口模拟一块 CDC-NCM 网卡，电脑把它当作有线网卡使用；
+- 两侧之间做二层转发（L2 bridge），电脑获得的地址与路由器同一网段。
 
-# ESP-IDF Release and SoC Compatibility
+## 硬件
 
-![Chip support](https://dl.espressif.com/dl/esp-idf/chip-support.svg?v=1)
+- ESP32-S3 开发板（需要带 USB-OTG 原生 USB 口）
+- 一根支持数据传输的 USB 线
 
-See [Compatibility Between ESP-IDF Releases and Revisions of Espressif SoCs](https://github.com/espressif/esp-idf/blob/master/COMPATIBILITY.md) for the details of the compatibility between ESP-IDF and chip revisions.
+开发板通常有两个 USB 口：
+- **UART 口**：用于烧录和查看串口日志；
+- **USB 口（原生 USB-OTG）**：接电脑后作为有线网卡使用。
 
-Espressif SoCs released before 2016 (ESP8266 and ESP8285) are supported by [RTOS SDK](https://github.com/espressif/ESP8266_RTOS_SDK) instead.
+## 获取固件（GitHub Actions 云编译）
 
-# Developing With ESP-IDF
+仓库内置了工作流 [`build-sta2eth-s3.yml`](.github/workflows/build-sta2eth-s3.yml)，在 GitHub 上即可编译：
 
-## Setting Up ESP-IDF
+1. 打开仓库的 **Actions** 标签页，启用 Actions（fork 默认可能关闭）；
+2. 选择 `build-sta2eth-s3`，点击 **Run workflow**；
+3. 运行完成后，在本次运行的 **Artifacts** 中下载 `sta2eth-esp32s3`，解压得到 `merged-binary.bin`。
 
-See https://idf.espressif.com/ for links to detailed instructions on how to set up the ESP-IDF depending on chip you use.
+## 烧录
 
-**Note:** Each SoC series and each ESP-IDF release has its own documentation. Please see Section [Versions](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/versions.html) on how to find documentation and how to checkout specific release of ESP-IDF.
+使用 UART 口，把 `merged-binary.bin` 写入地址 `0x0`：
 
-### Non-GitHub forks
+```bash
+pip install esptool
+esptool --chip esp32s3 --port <串口> --baud 921600 write-flash 0x0 merged-binary.bin
+```
 
-ESP-IDF uses relative locations as its submodules URLs ([.gitmodules](.gitmodules)). So they link to GitHub. If ESP-IDF is forked to a Git repository which is not on GitHub, you will need to run the script [tools/set-submodules-to-github.sh](tools/set-submodules-to-github.sh) after git clone.
+Windows 串口示例为 `COM3`，Linux 示例为 `/dev/ttyACM0`。如果无法进入下载模式，按住 **BOOT** 键，按一下 **RST** 键，再松开 BOOT 后重新烧录。
 
-The script sets absolute URLs for all submodules, allowing `git submodule update --init --recursive` to complete. If cloning ESP-IDF from GitHub, this step is not needed.
+## 配置 WiFi
 
-## Finding a Project
+1. 把开发板的 **USB 口**接到电脑，等待系统识别出 NCM 虚拟网卡；
+2. 在浏览器打开 **http://192.168.4.1**（或 `http://wifi.settings`）；
+3. 输入路由器的 WiFi 名称（SSID）和密码，点击 **连接**；
+4. 板子会保存配置并连接 WiFi，串口日志中会出现 `Wi-Fi STA connected`。
 
-As well as the [esp-idf-template](https://github.com/espressif/esp-idf-template) project mentioned in Getting Started, ESP-IDF comes with some example projects in the [examples](examples) directory.
+配置页面没有加密，仅用于初次设置。长按 **BOOT** 键（GPIO0）可以重新进入配置模式。
 
-Once you've found the project you want to work with, change to its directory and you can configure and build it.
+## 注意事项
 
-To start your own project based on an example, copy the example project directory outside of the ESP-IDF directory.
+- 目前在 Windows 上的 NCM 驱动绑定情况取决于系统版本，首次使用请确认网卡已出现在「网络连接」中；
+- 吞吐量和延迟受 ESP32-S3 性能限制，适合轻量联网场景，不适合大流量下载；
+- 本项目是示例性质的代码，未针对生产环境做安全加固。
 
-# Quick Reference
+## 目录结构
 
-See the Getting Started guide links above for a detailed setup guide. This is a quick reference for common commands when working with ESP-IDF projects:
+| 路径 | 说明 |
+| --- | --- |
+| `examples/network/sta2eth/` | 项目源码与配置 |
+| `.github/workflows/build-sta2eth-s3.yml` | 云端编译工作流 |
+| `README_ESP_IDF.md` | 原 ESP-IDF 官方说明 |
 
-## Setup Build Environment
+## 许可
 
-(See the Getting Started guide listed above for a full list of required steps with more details.)
-
-* Install host build dependencies mentioned in the Getting Started guide.
-* Run the install script to set up the build environment. The options include `install.bat` or `install.ps1` for Windows, and `install.sh` or `install.fish` for Unix shells.
-* Run the export script on Windows (`export.bat`) or source it on Unix (`source export.sh`) in every shell environment before using ESP-IDF.
-
-## Configuring the Project
-
-* `idf.py set-target <chip_name>` sets the target of the project to `<chip_name>`. Run `idf.py set-target` without any arguments to see a list of supported targets.
-* `idf.py menuconfig` opens a text-based configuration menu where you can configure the project.
-
-## Compiling the Project
-
-`idf.py build`
-
-... will compile app, bootloader and generate a partition table based on the config.
-
-## Flashing the Project
-
-When the build finishes, it will print a command line to use `esptool` to flash the chip. However you can also do this automatically by running:
-
-`idf.py -p PORT flash`
-
-Replace PORT with the name of your serial port (like `COM3` on Windows, `/dev/ttyUSB0` on Linux, or `/dev/cu.usbserial-X` on MacOS. If the `-p` option is left out, `idf.py flash` will try to flash the first available serial port.
-
-This will flash the entire project (app, bootloader and partition table) to a new chip. The settings for serial port flashing can be configured with `idf.py menuconfig`.
-
-You don't need to run `idf.py build` before running `idf.py flash`, `idf.py flash` will automatically rebuild anything which needs it.
-
-## Viewing Serial Output
-
-The `idf.py monitor` target uses the [esp-idf-monitor tool](https://github.com/espressif/esp-idf-monitor) to display serial output from Espressif SoCs. esp-idf-monitor also has a range of features to decode crash output and interact with the device. [Check the documentation page for details](https://docs.espressif.com/projects/esp-idf/en/latest/get-started/idf-monitor.html).
-
-Exit the monitor by typing Ctrl-].
-
-To build, flash and monitor output in one pass, you can run:
-
-`idf.py flash monitor`
-
-## Compiling & Flashing Only the App
-
-After the initial flash, you may just want to build and flash just your app, not the bootloader and partition table:
-
-* `idf.py app` - build just the app.
-* `idf.py app-flash` - flash just the app.
-
-`idf.py app-flash` will automatically rebuild the app if any source files have changed.
-
-(In normal development there's no downside to reflashing the bootloader and partition table each time, if they haven't changed.)
-
-## Erasing Flash
-
-The `idf.py flash` target does not erase the entire flash contents. However it is sometimes useful to set the device back to a totally erased state, particularly when making partition table changes or OTA app updates. To erase the entire flash, run `idf.py erase-flash`.
-
-This can be combined with other targets, ie `idf.py -p PORT erase-flash flash` will erase everything and then re-flash the new app, bootloader and partition table.
-
-# Resources
-
-* Documentation for the latest version: https://docs.espressif.com/projects/esp-idf/. This documentation is built from the [docs directory](docs) of this repository.
-
-* [Beginner's Guide to Key Concepts and Resources of ESP-IDF](https://youtu.be/J8zc8mMNKtc?feature=shared)
-
-* The [esp32.com forum](https://esp32.com/) is a place to ask questions and find community resources.
-
-* [Check the Issues section on github](https://github.com/espressif/esp-idf/issues) if you find a bug or have a feature request. Please check existing Issues before opening a new one.
-
-* If you're interested in contributing to ESP-IDF, please check the [Contributions Guide](https://docs.espressif.com/projects/esp-idf/en/latest/contribute/index.html).
+ESP-IDF 部分遵循 Apache-2.0 许可证（见 [LICENSE](LICENSE)）。示例代码遵循其文件头中声明的许可证（Unlicense OR CC0-1.0）。
