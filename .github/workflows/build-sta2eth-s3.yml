@@ -23,6 +23,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Fetch submodules needed by sta2eth
+        shell: bash
+        run: |
+          git submodule update --init --depth 1 \
+            components/heap/tlsf \
+            components/lwip/lwip \
+            components/mbedtls/mbedtls \
+            components/esp_wifi/lib \
+            components/esp_phy/lib \
+            components/esp_coex/lib
+
       - name: Install toolchain and load this tree's ESP-IDF
         shell: bash
         run: |
