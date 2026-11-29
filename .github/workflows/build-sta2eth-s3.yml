@@ -16,8 +16,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # 与仓库版本对应的 ESP-IDF 构建镜像（仓库为 IDF 6.3.0）
-    container: espressif/idf:v6.3
+    # 与仓库版本对应的 ESP-IDF 构建镜像（仓库为 IDF 6.3.0，镜像标签遵循 docker.yml 的 release-<版本> 约定）
+    container: espressif/idf:release-v6.3
     env:
       IDF_TARGET: esp32s3
     steps:
