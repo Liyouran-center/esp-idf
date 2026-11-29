@@ -56,12 +56,31 @@ bool is_provisioned(void)
 
 static esp_err_t http_get_handler(httpd_req_t *req)
 {
-    const char page[] = "<h3>WARNING: Configuring Wi-Fi credentials on this page is not secure</h3>\n"
-                        "<form action=\"/\" method=\"get\"><br><br>\n"
-                        "SSID:  <input type=\"text\" id=\"ssid\" name=\"ssid\"><br><br>\n"
-                        "Password:  <input type=\"text\" id=\"password\" name=\"password\"><br><br>\n"
-                        "  <input type=\"submit\" value=\"Connect\">"
-                        "</form>";
+    const char page[] =
+        "<!DOCTYPE html><html lang='zh-CN'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>WiFi 配置</title><style>"
+        "body{font-family:system-ui,sans-serif;background:#f4f6f8;margin:0;padding:24px;}"
+        ".card{max-width:420px;margin:40px auto;background:#fff;border-radius:12px;"
+        "box-shadow:0 2px 12px rgba(0,0,0,.1);padding:28px;}"
+        "h2{margin:0 0 6px;font-size:20px;}"
+        "p.tip{color:#666;font-size:13px;margin:0 0 20px;}"
+        "label{display:block;font-size:14px;margin:14px 0 6px;color:#333;}"
+        "input{width:100%;box-sizing:border-box;padding:10px;font-size:15px;"
+        "border:1px solid #ccc;border-radius:8px;}"
+        "button{margin-top:22px;width:100%;padding:12px;font-size:16px;border:0;"
+        "border-radius:8px;background:#1a73e8;color:#fff;cursor:pointer;}"
+        "</style></head><body><div class='card'>"
+        "<h2>配置 WiFi</h2>"
+        "<p class='tip'>输入路由器的 SSID 和密码。开放网络可留空密码。"
+        "此页面不加密，仅用于初次配置。</p>"
+        "<form action='/' method='get'>"
+        "<label for='ssid'>WiFi 名称 (SSID)</label>"
+        "<input type='text' id='ssid' name='ssid' required>"
+        "<label for='password'>密码</label>"
+        "<input type='password' id='password' name='password'>"
+        "<button type='submit'>连接</button>"
+        "</form></div></body></html>";
     char  *buf = NULL;
     size_t buf_len;
     buf_len = httpd_req_get_url_query_len(req) + 1;
@@ -89,17 +108,16 @@ static esp_err_t http_get_handler(httpd_req_t *req)
                 }
             }
 
-            if (strnlen((char *)wifi_cfg.sta.ssid, sizeof(wifi_cfg.sta.ssid)) > 0 &&
-                    strnlen((char *)wifi_cfg.sta.password, sizeof(wifi_cfg.sta.password)) > 0) {
-                httpd_resp_set_type(req, "text/html");
+            if (strnlen((char *)wifi_cfg.sta.ssid, sizeof(wifi_cfg.sta.ssid)) > 0) {
+                httpd_resp_set_type(req, "text/html; charset=utf-8");
                 esp_wifi_set_mode(WIFI_MODE_STA);
                 if (esp_wifi_set_storage(WIFI_STORAGE_FLASH) == ESP_OK &&
                         esp_wifi_set_config(WIFI_IF_STA, &wifi_cfg) == ESP_OK) {
-                    const char wifi_configured[] = "<h1>Connecting...</h1>";
+                    const char wifi_configured[] = "<meta charset='utf-8'><h1>正在连接...</h1><p>设备将尝试连接 WiFi，请查看串口日志。</p>";
                     ESP_LOGI(TAG, "WiFi settings accepted!");
                     httpd_resp_send(req, wifi_configured, strlen(wifi_configured));
                 } else {
-                    const char wifi_config_failed[] = "<h1>Failed to configure WiFi settings</h1>";
+                    const char wifi_config_failed[] = "<meta charset='utf-8'><h1>WiFi 配置失败</h1>";
                     ESP_LOGE(TAG, "Failed to set WiFi config to flash");
                     httpd_resp_send(req, wifi_config_failed, strlen(wifi_config_failed));
                 }
@@ -114,8 +132,8 @@ static esp_err_t http_get_handler(httpd_req_t *req)
         free(buf);
     }
 
-    httpd_resp_set_type(req, "text/html");
-    httpd_resp_send(req, page, sizeof(page));
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_send(req, page, strlen(page));
 
     return ESP_OK;
 }
