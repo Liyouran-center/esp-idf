@@ -1,0 +1,51 @@
+name: build-sta2eth-s3
+
+# 在 GitHub 云端编译 examples/network/sta2eth（ESP32-S3，USB NCM 模式）
+# 产物：merged-binary.bin，可直接用 esptool 写入地址 0x0
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'examples/network/sta2eth/**'
+      - '.github/workflows/build-sta2eth-s3.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # 与仓库版本对应的 ESP-IDF 构建镜像（仓库为 IDF 6.3.0）
+    container: espressif/idf:v6.3
+    env:
+      IDF_TARGET: esp32s3
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain and load this tree's ESP-IDF
+        shell: bash
+        run: |
+          ./install.sh esp32s3
+          . ./export.sh
+
+      - name: Build sta2eth for ESP32-S3
+        shell: bash
+        working-directory: examples/network/sta2eth
+        run: |
+          . ../../../export.sh
+          idf.py set-target esp32s3
+          idf.py build
+          idf.py merge-bin
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: sta2eth-esp32s3
+          path: |
+            examples/network/sta2eth/build/merged-binary.bin
+            examples/network/sta2eth/build/sta2eth.bin
+            examples/network/sta2eth/build/bootloader/bootloader.bin
+            examples/network/sta2eth/build/partition_table/partition-table.bin
+          if-no-files-found: error
+          retention-days: 14
