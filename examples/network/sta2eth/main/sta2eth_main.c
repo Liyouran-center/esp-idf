@@ -20,11 +20,15 @@
 #include "driver/gpio.h"
 #include "provisioning.h"
 #include "wired_iface.h"
+#include "wifi_store.h"
 
 static const char *TAG = "example_sta2wired";
 
 static EventGroupHandle_t s_event_flags;
 static bool s_wifi_is_connected = false;
+/* Auto-reconnect only once the bridge is running; during the connection
+ * attempts over the saved list, connect_wifi() decides when to retry. */
+static bool s_auto_reconnect = false;
 static uint8_t s_sta_mac[6];
 
 const int CONNECTED_BIT = BIT0;
@@ -69,7 +73,9 @@ static void event_handler(void *arg, esp_event_base_t event_base,
         ESP_LOGI(TAG, "Wi-Fi STA disconnected");
         s_wifi_is_connected = false;
         esp_wifi_internal_reg_rxcb(WIFI_IF_STA, NULL);
-        esp_wifi_connect();
+        if (s_auto_reconnect) {
+            esp_wifi_connect();
+        }
 
         xEventGroupClearBits(s_event_flags, CONNECTED_BIT);
         xEventGroupSetBits(s_event_flags, DISCONNECTED_BIT);
@@ -82,24 +88,70 @@ static void event_handler(void *arg, esp_event_base_t event_base,
     }
 }
 
+#define CONNECT_TIMEOUT_MS  10000
+
+/* Makes one connection attempt. If cfg is NULL, the WiFi config already in place is used. */
+static esp_err_t attempt_connect(const wifi_config_t *cfg)
+{
+    if (cfg != NULL && esp_wifi_set_config(WIFI_IF_STA, (wifi_config_t *)cfg) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    xEventGroupClearBits(s_event_flags, CONNECTED_BIT);
+    esp_wifi_connect();
+    EventBits_t status = xEventGroupWaitBits(s_event_flags, CONNECTED_BIT, pdFALSE, pdTRUE,
+                                             CONNECT_TIMEOUT_MS / portTICK_PERIOD_MS);
+    if (status & CONNECTED_BIT) {
+        return ESP_OK;
+    }
+    /* Stop this attempt before trying the next network */
+    esp_wifi_disconnect();
+    vTaskDelay(pdMS_TO_TICKS(500));
+    return ESP_ERR_TIMEOUT;
+}
+
+/* Tries the saved networks in the order they were saved, until one connects */
 static esp_err_t connect_wifi(void)
 {
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, event_handler, NULL));
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA) );
     ESP_ERROR_CHECK(esp_wifi_start() );
 
-    wifi_config_t wifi_cfg;
-    if (esp_wifi_get_config(WIFI_IF_STA, &wifi_cfg) != ESP_OK) {
-        // configuration not available, report error to restart provisioning
-        return ESP_FAIL;
+    uint8_t count = wifi_store_count();
+    if (count == 0) {
+        /* No saved list: use the credentials stored by the built-in provisioning */
+        wifi_config_t wifi_cfg;
+        if (esp_wifi_get_config(WIFI_IF_STA, &wifi_cfg) != ESP_OK || wifi_cfg.sta.ssid[0] == '\0') {
+            // configuration not available, report error to restart provisioning
+            return ESP_FAIL;
+        }
+        if (attempt_connect(NULL) == ESP_OK) {
+            ESP_LOGI(TAG, "WiFi station connected successfully");
+            s_auto_reconnect = true;
+            return ESP_OK;
+        }
+        ESP_LOGE(TAG, "WiFi station connected failed");
+        return ESP_ERR_TIMEOUT;
     }
-    esp_wifi_connect();
-    EventBits_t status = xEventGroupWaitBits(s_event_flags, CONNECTED_BIT, 0, 1, 10000 / portTICK_PERIOD_MS);
-    if (status & CONNECTED_BIT) {
-        ESP_LOGI(TAG, "WiFi station connected successfully");
-        return ESP_OK;
+
+    for (uint8_t i = 0; i < count; i++) {
+        wifi_net_t net;
+        if (wifi_store_get(i, &net) != ESP_OK) {
+            continue;
+        }
+        ESP_LOGI(TAG, "Trying saved network %d/%d: '%s'", i + 1, count, net.ssid);
+
+        wifi_config_t cfg = {0};
+        memcpy(cfg.sta.ssid, net.ssid, strlen(net.ssid));
+        memcpy(cfg.sta.password, net.password, strlen(net.password));
+        if (attempt_connect(&cfg) == ESP_OK) {
+            ESP_LOGI(TAG, "WiFi station connected successfully to '%s'", net.ssid);
+            s_auto_reconnect = true;
+            return ESP_OK;
+        }
+        ESP_LOGW(TAG, "Could not connect to '%s', trying next", net.ssid);
     }
-    ESP_LOGE(TAG, "WiFi station connected failed");
+
+    ESP_LOGE(TAG, "None of the %d saved networks could be reached", count);
     return ESP_ERR_TIMEOUT;
 }
 
@@ -165,6 +217,10 @@ void app_main(void)
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+
+    /* Three power-ons in a row force the provisioning mode */
+    bool force_provision = power_cycle_check();
+
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
 
@@ -178,11 +234,16 @@ void app_main(void)
 
     /* Start the application in configuration mode (to perform provisioning)
      * or in a bridge mode (already provisioned) */
-    if (do_provision || !is_provisioned()) {
+    if (do_provision || force_provision || !is_provisioned()) {
         ESP_LOGI(TAG, "Starting provisioning");
         ESP_ERROR_CHECK(esp_netif_init());
         // needed to complete provisioning with getting a valid IP event
         esp_netif_create_default_wifi_sta();
+#ifdef CONFIG_EXAMPLE_WIFI_CONFIGURATION_MANUAL
+        // start WiFi in station mode so the web page can scan nearby networks
+        ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+        ESP_ERROR_CHECK(esp_wifi_start());
+#endif
 
         // starts the wired interface with virtual network used to configure/provision the example
         wired_netif_init();
